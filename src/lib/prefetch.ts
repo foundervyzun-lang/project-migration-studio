@@ -2,10 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { PROFILE_FIELDS, type VyzunProfile } from "@/hooks/use-vyzun-session";
 import { publicProfileKey } from "@/lib/social";
-import { signMedia, type ReelCategory } from "@/lib/reel-feed";
-
-const REEL_FIELDS =
-  "id,creator_id,caption,hashtags,video_url,thumbnail_url,video_path,cover_path,audio_label,views_count,category,duration_seconds";
+import { reelFeedOptions, type ReelCategory } from "@/lib/reel-feed";
 
 const warmedVideoUrls = new Set<string>();
 
@@ -56,39 +53,7 @@ export function prefetchReelFeed(
   userId?: string,
 ): void {
   if (category === "Vibe With" && !userId) return;
-  void queryClient.prefetchQuery({
-    queryKey: ["reel-feed", category, userId, false, undefined],
-    staleTime: 30_000,
-    queryFn: async () => {
-      let query = supabase
-        .from("reels")
-        .select(REEL_FIELDS)
-        .eq("is_published", true)
-        .eq("moderation_state", "approved");
-      if (category === "Comedy") query = query.eq("category", "comedy");
-      if (category === "Vibe With" && userId) {
-        const { data, error } = await supabase
-          .from("social_connections")
-          .select("following_id")
-          .eq("follower_id", userId);
-        if (error) throw error;
-        if (!data?.length) return [];
-        query = query.in("creator_id", data.map((r) => r.following_id));
-      }
-      const { data, error } = await query
-        .order(category === "Trending" ? "views_count" : "created_at", { ascending: false })
-        .limit(30);
-      if (error) throw error;
-      const rows = await signMedia(data ?? []);
-      const ids = [...new Set(rows.map((r) => r.creator_id))];
-      const { data: profiles } = ids.length
-        ? await supabase.from("profiles").select("id,username,bio,avatar_url,is_verified").in("id", ids)
-        : { data: [] };
-      return rows
-        .filter((r) => r.video_url)
-        .map((r) => ({ ...r, creator: profiles?.find((p) => p.id === r.creator_id) }));
-    },
-  });
+  void queryClient.prefetchInfiniteQuery(reelFeedOptions(category, userId));
 }
 
 /**

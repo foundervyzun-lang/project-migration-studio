@@ -1,13 +1,14 @@
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { infiniteQueryOptions, useInfiniteQuery, useQuery, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { invalidateLocalCache } from "@/lib/local-cache";
+import { cursorFilter, FEED_PAGE_SIZE, nextFeedCursor, type FeedCursor } from "@/lib/feed-pagination";
 
 export const REEL_CATEGORIES = ["For You", "Vibe With", "Trending", "New", "Comedy"] as const;
 export type ReelCategory = typeof REEL_CATEGORIES[number];
 
-const REEL_FIELDS = "id,creator_id,caption,hashtags,video_url,thumbnail_url,video_path,cover_path,audio_label,song_title,artist_name,cover_art,audio_preview_url,views_count,category,duration_seconds";
+const REEL_FIELDS = "created_at,id,creator_id,caption,hashtags,video_url,thumbnail_url,video_path,cover_path,audio_label,song_title,artist_name,cover_art,audio_preview_url,views_count,category,duration_seconds";
 export const REEL_MEDIA_BUCKET = "reel-media";
-const LONG_LIVED_MEDIA_SEC = 60 * 60 * 24 * 365 * 10; // 10 years
+const LONG_LIVED_MEDIA_SEC = 60 * 60; // Refresh private links on each feed read.
 
 /** Strictly validates a permanent HTTP(S) CDN media URL (never temporary blob: or data: URLs). */
 export function isHttpMediaUrl(url: string | null | undefined): url is string {
@@ -20,11 +21,11 @@ export async function resolvePermanentMediaUrl(bucket: string, path: string): Pr
   if (!signed.error && isHttpMediaUrl(signed.data?.signedUrl)) {
     return signed.data.signedUrl;
   }
-  const pub = supabase.storage.from(bucket).getPublicUrl(path);
-  return isHttpMediaUrl(pub.data?.publicUrl) ? pub.data.publicUrl : null;
+  return null;
 }
 
 export type FeedReelItem = {
+  created_at: string;
   id: string;
   creator_id: string;
   caption: string;
@@ -48,61 +49,80 @@ export type FeedReelItem = {
 export function prependReelToFeedCache(queryClient: QueryClient, reel: FeedReelItem): void {
   invalidateLocalCache("reel-feed");
   invalidateLocalCache("creator-reels");
-  const queries = queryClient.getQueriesData<FeedReelItem[]>({ queryKey: ["reel-feed"] });
+  const queries = queryClient.getQueriesData<InfiniteData<ReelPage>>({ queryKey: ["reel-feed"] });
   for (const [key, current] of queries) {
-    if (!Array.isArray(current)) continue;
+    if (!current?.pages?.length) continue;
     const category = key[1];
     if (category === "Vibe With" || category === "Comedy") continue;
-    const next = [reel, ...current.filter((item) => item.id !== reel.id)];
-    queryClient.setQueryData(key, next);
+    queryClient.setQueryData(key, {
+      ...current,
+      pages: current.pages.map((page, index) => ({ ...page, items: index === 0 ? [reel, ...page.items.filter(item => item.id !== reel.id)] : page.items.filter(item => item.id !== reel.id) })),
+    });
   }
-  void queryClient.invalidateQueries({ queryKey: ["reel-feed"] });
+  void queryClient.invalidateQueries({ queryKey: ["reel-feed"], refetchType: "none" });
   void queryClient.invalidateQueries({ queryKey: ["creator-reels"] });
 }
 
 /** Uploaded reels live in a private bucket; viewers get short-lived signed links the database allows them to see. */
 export async function signMedia<T extends { video_path: string | null; cover_path: string | null; video_url: string | null; thumbnail_url: string | null }>(rows: T[]): Promise<T[]> {
   const paths = [...new Set(rows.flatMap((row) => [
-    !isHttpMediaUrl(row.video_url) ? row.video_path : null,
-    !isHttpMediaUrl(row.thumbnail_url) ? row.cover_path : null,
+    row.video_path,
+    row.cover_path,
   ]).filter((p): p is string => !!p))];
   if (!paths.length) return rows;
   const { data } = await supabase.storage.from(REEL_MEDIA_BUCKET).createSignedUrls(paths, 60 * 60);
   const signed = new Map((data ?? []).filter(item => item.signedUrl && item.path).map(item => [item.path as string, item.signedUrl]));
   return rows.map(row => ({
     ...row,
-    video_url: (isHttpMediaUrl(row.video_url) ? row.video_url : null) ?? (row.video_path ? signed.get(row.video_path) ?? null : null),
-    thumbnail_url: (isHttpMediaUrl(row.thumbnail_url) ? row.thumbnail_url : null) ?? (row.cover_path ? signed.get(row.cover_path) ?? null : null),
+    video_url: row.video_path ? signed.get(row.video_path) ?? null : (isHttpMediaUrl(row.video_url) ? row.video_url : null),
+    thumbnail_url: row.cover_path ? signed.get(row.cover_path) ?? null : (isHttpMediaUrl(row.thumbnail_url) ? row.thumbnail_url : null),
   }));
 }
 
-export function useReelFeed(category: ReelCategory, userId?: string, own = false, targetId?: string) {
-  return useQuery({ queryKey: ["reel-feed", category, userId, own, targetId], enabled: category !== "Vibe With" || !!userId, retry: 1, staleTime: 30_000,
-    queryFn: async () => {
+export type ReelPage = { items: FeedReelItem[]; nextCursor: FeedCursor | undefined };
+
+export function reelFeedOptions(category: ReelCategory, userId?: string, own = false, targetId?: string) {
+  return infiniteQueryOptions({
+    queryKey: ["reel-feed", category, userId, own, targetId],
+    initialPageParam: null as FeedCursor | null,
+    enabled: category !== "Vibe With" || !!userId,
+    retry: 1, staleTime: 30_000,
+    getNextPageParam: (last: ReelPage) => last.nextCursor,
+    queryFn: async ({ pageParam }): Promise<ReelPage> => {
       let query = supabase.from("reels").select(REEL_FIELDS).eq("is_published", true).eq("moderation_state", "approved");
       if (own && userId) query = query.eq("creator_id", userId);
       if (category === "Comedy") query = query.eq("category", "comedy");
       if (category === "Vibe With" && userId) {
-        const { data, error } = await supabase.from("social_connections").select("following_id").eq("follower_id", userId);
-        if (error) throw error;
-        if (!data?.length) return [];
-        query = query.in("creator_id", data.map(row => row.following_id));
+        query = query.in("creator_id", await followingCreatorIds(userId));
       }
-      const { data, error } = await query.order(category === "Trending" ? "views_count" : "created_at", { ascending: false }).limit(30);
+      if (pageParam) query = query.or(cursorFilter(pageParam));
+      const { data, error } = await query.order("created_at", { ascending: false }).order("id", { ascending: false }).range(0, FEED_PAGE_SIZE - 1);
       if (error) throw error;
-      let rows = data ?? [];
-      if (targetId && !rows.some(row => row.id === targetId)) {
+      const pageRows = data ?? [];
+      let rows = pageRows;
+      if (!pageParam && targetId && !rows.some(row => row.id === targetId)) {
         const { data: target, error: targetError } = await supabase.from("reels").select(REEL_FIELDS).eq("id", targetId).eq("is_published", true).eq("moderation_state", "approved").maybeSingle();
         if (targetError) throw targetError;
         if (target) rows = [target, ...rows];
       }
-      rows = await signMedia(rows);
-      const ids = [...new Set(rows.map(row => row.creator_id))];
+      const signed = await signMedia(rows);
+      const ids = [...new Set(signed.map(row => row.creator_id))];
       const { data: profiles, error: profileError } = ids.length ? await supabase.from("profiles").select("id,username,bio,avatar_url,is_verified").in("id", ids) : { data: [], error: null };
       if (profileError) throw profileError;
-      return rows.filter(row => row.video_url).map(row => ({ ...row, creator: profiles?.find(profile => profile.id === row.creator_id) }));
+      const byId = new Map((profiles ?? []).map(profile => [profile.id, profile]));
+      return { items: signed.filter(row => row.video_url).map(row => ({ ...row, creator: byId.get(row.creator_id) })), nextCursor: nextFeedCursor(pageRows) };
     },
   });
+}
+
+async function followingCreatorIds(userId: string): Promise<string[]> {
+  const { data, error } = await supabase.from("social_connections").select("following_id").eq("follower_id", userId).eq("state", "active").limit(1000);
+  if (error) throw error;
+  return (data ?? []).map(row => row.following_id);
+}
+
+export function useReelFeed(category: ReelCategory, userId?: string, own = false, targetId?: string) {
+  return useInfiniteQuery(reelFeedOptions(category, userId, own, targetId));
 }
 
 /** A creator's Reels for their profile grid. Owners also see their own pending Reels. */

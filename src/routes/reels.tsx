@@ -17,6 +17,7 @@ import { useReelFeed, type ReelCategory } from "@/lib/reel-feed";
 import { prefetchNextVideos, prefetchReelFeed } from "@/lib/prefetch";
 import { useVyzunSession } from "@/hooks/use-vyzun-session";
 import { supabase } from "@/integrations/supabase/client";
+import { shouldPrefetchFeed, videoWindow } from "@/lib/feed-pagination";
 
 export const Route = createFileRoute("/reels")({
   validateSearch: (search: Record<string, unknown>): { reel?: string } => typeof search['reel'] === "string" && /^[a-f0-9-]{36}$/i.test(search['reel']) ? { reel: search['reel'] } : {},
@@ -136,15 +137,16 @@ function ReelsPage() {
   const mainRef = useRef<HTMLElement>(null);
   const [category, setCategory] = useState<ReelCategory>("For You");
   const feed = useReelFeed(category, session?.user.id, false, targetReel);
-  useEffect(() => { if (targetReel && feed.data?.length) document.getElementById(`reel-${targetReel}`)?.scrollIntoView({ block: "start" }); }, [targetReel, feed.data]);
+  useEffect(() => { if (targetReel && feed.data?.pages[0]?.items.length) document.getElementById(`reel-${targetReel}`)?.scrollIntoView({ block: "start" }); }, [targetReel, feed.data]);
   const blocks = useMyBlocks(session?.user.id);
   // Blocked creators disappear from the feed immediately.
   const [removed, setRemoved] = useState<Record<string, true>>({});
   const [edits, setEdits] = useState<Record<string, { caption: string }>>({});
   const [managing, setManaging] = useState<SlideReel | null>(null);
-  const reels = useMemo(() => (feed.data ?? []).filter(r => !blocks.data?.has(r.creator_id) && !removed[r.id]).map(r => (edits[r.id] ? { ...r, ...edits[r.id] } : r)), [feed.data, blocks.data, removed, edits]);
-  const ids = useMemo(() => reels.map(r => r.id), [reels]);
+  const reels = useMemo(() => (feed.data?.pages.flatMap(page => page.items) ?? []).filter(r => !blocks.data?.has(r.creator_id) && !removed[r.id]).map(r => (edits[r.id] ? { ...r, ...edits[r.id] } : r)), [feed.data, blocks.data, removed, edits]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const activeIdx = Math.max(0, reels.findIndex(r => r.id === activeId));
+  const ids = useMemo(() => reels.slice(Math.max(0, activeIdx - 1), activeIdx + 10).map(r => r.id), [reels, activeIdx]);
   const likeCounts = useReelLikeCounts(ids);
   const commentCounts = useReelCommentCounts(ids);
   const myLikes = useMyLikes(ids, session?.user.id);
@@ -236,14 +238,10 @@ function ReelsPage() {
     finally { setDownloading(false); }
   }
 
-  const activeIdx = Math.max(0, reels.findIndex(r => r.id === activeId));
-  const mediaFor = (id: string): SlideMedia => {
-    const i = reels.findIndex(r => r.id === id);
-    if (i === activeIdx) return "play";
-    if (i === activeIdx + 1) return "preload";
-    if (i === activeIdx - 1) return "prev";
-    return "poster";
-  };
+  const mediaFor = (id: string): SlideMedia => videoWindow(reels.findIndex(r => r.id === id), activeIdx);
+  useEffect(() => {
+    if (shouldPrefetchFeed(activeIdx, reels.length) && feed.hasNextPage && !feed.isFetchingNextPage && !feed.isFetchNextPageError) void feed.fetchNextPage();
+  }, [activeIdx, reels.length, feed.hasNextPage, feed.isFetchingNextPage, feed.isFetchNextPageError, feed.fetchNextPage]);
 
   // Predictively warm the next 2 video streams via HTTP Range requests for sub-100ms starts.
   useEffect(() => {
@@ -311,11 +309,12 @@ function ReelsPage() {
             fired={isFired(item.reel.id)}
             vibing={false}
             muted={muted}
-            media={mediaFor(item.reel.id)}
+            media={studio ? "poster" : mediaFor(item.reel.id)}
             isOwn={item.reel.creator_id === session?.user.id}
             onAction={onSlideAction}
           />
         ))}
+        {feed.isFetchNextPageError && <section className="flex h-24 items-center justify-center"><Button onClick={() => void feed.fetchNextPage()}>Retry loading Reels</Button></section>}
       </main>
 
       <ReelComments
