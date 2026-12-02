@@ -1,0 +1,41 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796177292217,
+      "tag": "0000_vyzun_core_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796177396389,
+      "tag": "0001_vyzun_creator_economy",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796177442044,
+      "tag": "0002_vyzun_safety_privacy_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796177503322,
+      "tag": "0003_vyzun_live_features",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796177577395,
+      "tag": "0004_vyzun_safety_engagement_notifications",
+      "breakpoints": true
+    }
+  ]
+}

@@ -1,0 +1,104 @@
+{
+  "source": "code-archive",
+  "artifact": "vyzun-project-launchpad-main.zip",
+  "capabilities": [
+    {
+      "capability": "code",
+      "source": "TanStack Start app (Vyzun): 14 routes, components, hooks, tests",
+      "outcome": "migrate",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "schema",
+      "source": "7 SQL migrations (0000-0006) with RLS, triggers, functions, realtime",
+      "outcome": "migrate",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "records",
+      "source": "Postgres tables; no record export in archive",
+      "outcome": "migrate",
+      "status": "pending",
+      "next_action": "Request per-table CSV/JSON exports after preview"
+    },
+    {
+      "capability": "auth_identities",
+      "source": "Email/password + Google via Cloud Auth; no user export",
+      "outcome": "migrate",
+      "status": "pending",
+      "next_action": "Request user export (emails + original IDs) after preview"
+    },
+    {
+      "capability": "authorization",
+      "source": "RLS policies, user_roles, requireSupabaseAuth middleware",
+      "outcome": "migrate",
+      "status": "verified",
+      "next_action": "Verify imported user access after user export"
+    },
+    {
+      "capability": "uploaded_file_bytes",
+      "source": "Storage buckets avatars, reel-media; no file bytes in archive",
+      "outcome": "migrate",
+      "status": "pending",
+      "next_action": "Buckets created (both private; workspace blocks public buckets, app uses signed URLs). Request existing media files"
+    },
+    {
+      "capability": "external_providers",
+      "source": "Lovable AI Gateway",
+      "outcome": "preserve",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "public_endpoints",
+      "source": "src/routes/api/public/vyzun-ai.ts",
+      "outcome": "preserve",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "callbacks",
+      "source": "Cloud Auth OAuth via @lovable.dev/cloud-auth-js",
+      "outcome": "migrate",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "webhooks",
+      "source": "None detected",
+      "outcome": "none",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "schedules",
+      "source": "None detected",
+      "outcome": "none",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "secrets",
+      "source": "LOVABLE_API_KEY (platform), SUPABASE_* (Cloud)",
+      "outcome": "preserve",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "cutover",
+      "source": "New Lovable Cloud backend",
+      "outcome": "migrate",
+      "status": "pending",
+      "next_action": "Publish after data import or skip"
+    },
+    {
+      "capability": "verification",
+      "source": "Build, routes, sign-in, data flow",
+      "outcome": "migrate",
+      "status": "partial",
+      "next_action": "Build, 85 tests, route rendering checked; verify imported-user sign-in after user export"
+    }
+  ]
+}

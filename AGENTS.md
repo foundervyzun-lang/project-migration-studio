@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+- Schema lives in drizzle/migrations, applied through Lovable's migration tool; why: the source Vyzun project used this layout and Cloud records migrations there.
+- Storage buckets `avatars` and `reel-media` are private and read via signed URLs; why: workspace policy blocks public buckets.
