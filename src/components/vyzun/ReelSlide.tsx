@@ -78,23 +78,23 @@ function ReelVideo({
   onBuffering: (buffering: boolean) => void;
   onPlaying: () => void;
 }) {
+  // Always (re)attach the source here: the cleanup strips it to free the decoder, and React
+  // will not re-add an unchanged src prop when the same element is re-attached.
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
     v.playsInline = true;
     v.setAttribute("webkit-playsinline", "true");
-    if (src) v.load();
-  }, [src, videoRef]);
-
-  useEffect(() => {
-    const v = videoRef.current;
+    if (src) {
+      if (v.getAttribute("src") !== src) v.setAttribute("src", src);
+      v.load();
+    }
     return () => {
-      if (!v) return;
       v.pause();
       v.removeAttribute("src");
       v.load();
     };
-  }, [videoRef]);
+  }, [src, videoRef]);
 
   return (
     <video
