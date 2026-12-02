@@ -26,14 +26,15 @@ export const Route = createFileRoute("/api/public/vyzun-ai")({
     handlers: {
       POST: async ({ request }) => {
                 const [body, member] = await Promise.all([request.json().catch(() => null), isMember(request)]);
-        const parsed = (member ? schema(2000, 8) : schema(600, 4)).safeParse(body);
+        if (!member) return fail(401, "Sign in to use VYZUN AI.");
+        const parsed = schema(2000, 8).safeParse(body);
         if (!parsed.success) return fail(400, "That message couldn't be read. Try a shorter one.");
         const data = parsed.data;
         let stream;
         try {
           stream = await streamChatCompletion({
             model: "google/gemini-3.1-flash-lite",
-            messages: [{ role: "system", content: buildVyzunInstructions(data.context) }, ...(data.history ?? []), { role: "user", content: data.prompt }],
+            messages: [{ role: "system", content: buildVyzunInstructions(data.context) }, { role: "user", content: data.prompt }],
           }, { signal: request.signal });
         } catch (error) {
           if (error instanceof RateLimitError) return fail(429, "VYZUN AI is busy right now. Try again in a moment.");

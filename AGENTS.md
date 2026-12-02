@@ -32,3 +32,8 @@ use the editor.
 ## Project rules
 - Schema lives in drizzle/migrations, applied through Lovable's migration tool; why: the source Vyzun project used this layout and Cloud records migrations there.
 - Storage buckets `avatars` and `reel-media` are private and read via signed URLs; why: workspace policy blocks public buckets.
+- New raw Reel files use private `reels` and image files use private `posts`; persist bucket/path pairs and refresh signed read links, because expiring URLs are not durable media identifiers.
+- Reels and Vibe Feed use ten-row descending `(created_at,id)` keyset pages and prefetch at item seven; offset scans become slower and unstable during concurrent inserts.
+- Mount feed videos only for the active item and its two neighbors; release source/decoder on unmount to bound mobile media memory.
+- Do not persist private messages or infinite feed pages to browser-wide caches; sessions and media permissions must not leak across accounts.
+- Anonymous secrets expose column-limited reads, and chat membership inserts are creator-authorized; row ownership alone must not reveal sender identities or admit strangers.

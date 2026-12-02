@@ -20,12 +20,12 @@ export function usePublicProfile(username?: string) {
 }
 
 /** Whether I vibe with `targetId`. Follow rows are only readable by their owner. */
-export function useVibeState(myId?: string, targetId?: string) {
+export function useVibeState(myId?: string, targetId?: string, enabled = true) {
   const cache = useQueryClient();
   const key = ["vibing", myId, targetId] as const;
   const state = useQuery({
     queryKey: key,
-    enabled: !!myId && !!targetId && myId !== targetId,
+    enabled: enabled && !!myId && !!targetId && myId !== targetId,
     staleTime: 60_000,
     queryFn: async () => {
       const { data, error } = await supabase.from("social_connections").select("id").eq("follower_id", myId ?? "").eq("following_id", targetId ?? "").maybeSingle();

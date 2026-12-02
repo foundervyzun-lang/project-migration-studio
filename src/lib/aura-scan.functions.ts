@@ -45,11 +45,13 @@ export const scanAura = createServerFn({ method: "POST" })
     }
     const rarity = rarityFor(reading.score);
     const percentile = Math.max(1, 100 - reading.score);
-    const { data: scan, error: scanError } = await context.supabase.from("scans")
+    // Authentication and model validation above authorize only this user’s generated result.
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: scan, error: scanError } = await supabaseAdmin.from("scans")
       .insert({ user_id: context.userId, mode: data.mode, source: "camera", result: { score: reading.score, headline: reading.headline } })
       .select("id").single();
     if (scanError || !scan) return { ok: false as const, error: "Your scan couldn't be saved. Try again." };
-    const { data: card, error: cardError } = await context.supabase.from("aura_cards").insert({
+    const { data: card, error: cardError } = await supabaseAdmin.from("aura_cards").insert({
       user_id: context.userId, scan_id: scan.id, mode: data.mode, score: reading.score, aura_type: reading.headline,
       rarity, percentile, headline: reading.headline, lines: reading.lines, is_public: false,
     }).select("id,created_at").single();

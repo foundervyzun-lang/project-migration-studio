@@ -131,7 +131,7 @@ function ReelVideo({
 export const ReelSlide = memo(function ReelSlide({ reel, liked, likeCount, commentCount, fireCount, shareCount, fired, vibing, muted, media, isOwn, onAction }: Props) {
   const { session, profile } = useVyzunSession();
   const queryClient = useQueryClient();
-  const connection = useVibeState(session?.user.id, reel.creator_id);
+  const connection = useVibeState(session?.user.id, reel.creator_id, media !== "poster");
   const t = useT();
   const avatar = isOwn ? profile?.avatar_url ?? reel.creator?.avatar_url : reel.creator?.avatar_url;
   const onToggleMute = () => onAction("mute", reel);

@@ -43,6 +43,13 @@
       "when": 1796218535498,
       "tag": "0005_production_feeds_media_privacy",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796218970955,
+      "tag": "0006_authoritative_scores_and_text_validation",
+      "breakpoints": true
     }
   ]
 }

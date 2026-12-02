@@ -11,6 +11,7 @@ import { VibeWithButton } from "@/components/vyzun/VibeWithButton";
 import { useVyzunSession } from "@/hooks/use-vyzun-session";
 import { useT } from "@/lib/vyzun-store";
 import { sanitizeSearchQuery } from "@/lib/sanitize";
+import { signMedia, resolvePermanentMediaUrl } from "@/lib/reel-feed";
 
 export const Route = createFileRoute("/search")({
   head: () => ({ meta: [
@@ -31,15 +32,13 @@ function useTrending() {
   return useQuery({
     queryKey: ["explore-trending"], staleTime: 5 * 60_000,
     queryFn: async () => {
-      const { data, error } = await supabase.from("reels").select("id,thumbnail_url,cover_path,caption,hashtags,views_count").eq("is_published", true).eq("moderation_state", "approved").eq("visibility", "public").order("views_count", { ascending: false }).limit(30);
+      const { data, error } = await supabase.from("reels").select("id,thumbnail_url,cover_path,cover_bucket,video_url,video_path,media_bucket,caption,hashtags,views_count").eq("is_published", true).eq("moderation_state", "approved").eq("visibility", "public").order("views_count", { ascending: false }).limit(30);
       if (error) throw error;
-      const paths = (data ?? []).filter(r => !r.thumbnail_url && r.cover_path).map(r => r.cover_path as string);
-      const signed: Record<string, string> = {};
-      if (paths.length) { const { data: s } = await supabase.storage.from("reel-media").createSignedUrls(paths, 3600); for (const x of s ?? []) if (x.path && x.signedUrl) signed[x.path] = x.signedUrl; }
+      const media = await signMedia(data ?? []);
       const counts: Record<string, number> = {};
       for (const r of data ?? []) for (const t of r.hashtags) { const k = t.replace(/^#/, "").toLowerCase(); counts[k] = (counts[k] ?? 0) + 1; }
       return {
-        reels: (data ?? []).map(r => ({ id: r.id, caption: r.caption, thumb: r.thumbnail_url ?? (r.cover_path ? signed[r.cover_path] ?? null : null) })),
+        reels: media.map(r => ({ id: r.id, caption: r.caption, thumb: r.thumbnail_url })),
         tags: Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([t]) => t),
       };
     },
@@ -65,15 +64,14 @@ function SearchPage() {
       const like = `%${term}%`;
       const [people, reels] = await Promise.all([
         supabase.from("profiles").select("id,username,display_name,avatar_url,is_verified").or(`username.ilike.${like},display_name.ilike.${like}`).limit(10),
-        supabase.from("reels").select("id,caption,hashtags,thumbnail_url,cover_path").eq("is_published", true).eq("moderation_state", "approved").eq("visibility", "public").or(`caption.ilike.${like},hashtags.cs.{${term.toLowerCase()}}`).order("created_at", { ascending: false }).limit(30),
+        supabase.from("reels").select("id,caption,hashtags,thumbnail_url,cover_path,cover_bucket,video_url,video_path,media_bucket").eq("is_published", true).eq("moderation_state", "approved").eq("visibility", "public").or(`caption.ilike.${like},hashtags.cs.{${term.toLowerCase()}}`).order("created_at", { ascending: false }).limit(30),
       ]);
       if (people.error || reels.error) throw people.error ?? reels.error;
-      const paths = (reels.data ?? []).flatMap(r => !r.thumbnail_url && r.cover_path ? [r.cover_path] : []);
-      const thumbs = new Map<string, string>();
-      if (paths.length) { const { data } = await supabase.storage.from("reel-media").createSignedUrls(paths, 3600); for (const image of data ?? []) if (image.path && image.signedUrl) thumbs.set(image.path, image.signedUrl); }
-      const posts = await supabase.from("vibe_feed").select("id,body,image_url,is_anonymous,author_id").eq("moderation_state", "approved").ilike("body", like).order("created_at", { ascending: false }).limit(18);
+      const media = await signMedia(reels.data ?? []);
+      const posts = await supabase.from("vibe_feed").select("id,body,image_url,media_path,media_bucket,is_anonymous,author_id").neq("moderation_state", "removed").ilike("body", like).order("created_at", { ascending: false }).limit(18);
       if (posts.error) throw posts.error;
-      return { people: people.data ?? [], posts: posts.data ?? [], reels: (reels.data ?? []).map(r => ({ ...r, thumb: r.thumbnail_url ?? (r.cover_path ? thumbs.get(r.cover_path) : null) })) };
+      const resolvedPosts = await Promise.all((posts.data ?? []).map(async post => ({ ...post, image_url: post.image_url && post.media_path && post.media_bucket ? await resolvePermanentMediaUrl(post.media_bucket, post.media_path) : post.image_url })));
+      return { people: people.data ?? [], posts: resolvedPosts, reels: media.map(r => ({ ...r, thumb: r.thumbnail_url })) };
     },
   });
   const d = results.data;

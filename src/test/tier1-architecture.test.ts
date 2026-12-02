@@ -53,13 +53,14 @@ describe("Tier-1 local-first SWR cache", () => {
     window.localStorage.clear();
   });
 
-  it("persists eligible feed queries and hydrates a fresh QueryClient synchronously", async () => {
+  it("does not persist infinite feeds or private messages across browser sessions", async () => {
     const qc1 = new QueryClient();
     const detach = attachLocalCachePersistence(qc1);
     await qc1.fetchQuery({
       queryKey: ["reel-feed", "For You", undefined, false, undefined],
       queryFn: async () => [{ id: "r1", caption: "hello" }],
     });
+    await qc1.fetchQuery({ queryKey: ["chat-messages", "private-thread"], queryFn: async () => [{ body: "private text" }] });
     // Wait for debounced localStorage flush
     await new Promise((r) => setTimeout(r, 420));
     detach();
@@ -73,6 +74,7 @@ describe("Tier-1 local-first SWR cache", () => {
       false,
       undefined,
     ]);
-    expect(hydrated).toEqual([{ id: "r1", caption: "hello" }]);
+    expect(hydrated).toBeUndefined();
+    expect(qc2.getQueryData(["chat-messages", "private-thread"])).toBeUndefined();
   });
 });

@@ -60,6 +60,19 @@ export function Onboarding() {
     setStep("profile");
   }
 
+  // A returning OAuth or restored session must not get stranded on the sign-in screen.
+  useEffect(() => {
+    if (step !== "auth") return;
+    let alive = true;
+    void supabase.auth.getSession().then(async ({ data }) => {
+      if (!alive || !data.session) return;
+      const { data: existing } = await supabase.from("profiles").select("username,display_name").eq("id", data.session.user.id).maybeSingle();
+      if (!alive || !existing) return;
+      update(s => ({ onboarded: true, profile: { ...s.profile, username: existing.username, displayName: existing.display_name, authMode: "email" } }));
+    });
+    return () => { alive = false; };
+  }, [step, update]);
+
   async function submitEmail() {
     const address = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) { setAuthError("Enter a valid email address."); return; }

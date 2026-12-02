@@ -18,17 +18,16 @@ export const reviewMyReel = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => z.object({ id: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data: reel, error } = await supabaseAdmin
+    const { data: reel, error } = await context.supabase
       .from("reels")
-      .select("id,creator_id,caption,hashtags,video_path,moderation_state")
+      .select("id,creator_id,caption,hashtags,video_path,media_bucket,moderation_state")
       .eq("id", data.id)
       .maybeSingle();
     if (error || !reel || reel.creator_id !== context.userId) return { state: "unavailable" as const };
     if (reel.moderation_state === "approved" || reel.moderation_state === "removed") return { state: reel.moderation_state };
     if (!reel.video_path) return { state: "pending" as const };
 
-    const signed = await supabaseAdmin.storage.from("reel-media").createSignedUrl(reel.video_path, 600);
+    const signed = await context.supabase.storage.from(reel.media_bucket).createSignedUrl(reel.video_path, 600);
     if (signed.error || !signed.data?.signedUrl) return { state: "pending" as const };
 
     const { generateChatCompletion, GatewayError } = await import("@lovable.dev/ai-gateway");
@@ -57,6 +56,8 @@ export const reviewMyReel = createServerFn({ method: "POST" })
 
     const verdict = parseReelVerdict(raw);
     if (!verdict) return { state: "pending" as const };
+    // The creator was verified above; only the moderation verdict needs privileged writing.
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { error: updateError } = await supabaseAdmin
       .from("reels")
       .update({ moderation_state: verdict })

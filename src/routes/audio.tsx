@@ -52,7 +52,7 @@ function AudioTrackPage() {
       const cleanSong = song.replace(/[%_]/g, "");
       const { data, error } = await supabase
         .from("reels")
-        .select("id,caption,video_url,thumbnail_url,video_path,cover_path,views_count,song_title,artist_name,cover_art,audio_preview_url")
+        .select("id,caption,video_url,thumbnail_url,video_path,cover_path,media_bucket,cover_bucket,views_count,song_title,artist_name,cover_art,audio_preview_url")
         .eq("is_published", true)
         .eq("moderation_state", "approved")
         .eq("visibility", "public")
