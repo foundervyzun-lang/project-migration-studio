@@ -207,7 +207,7 @@ export function MessagesView({ startWith }: { startWith?: string } = {}) {
     const key = ["direct-chats", uid];
     const before = cache.getQueryData<typeof threads.data>(key);
     cache.setQueryData<typeof threads.data>(key, prev => prev ? { ...prev, chats: prev.chats.filter(c => c.id !== chatId) } : prev);
-    if (clearMine) await supabase.from("chat_messages").delete().eq("chat_id", chatId).eq("sender_id", uid);
+    if (clearMine) { const { error } = await supabase.from("chat_messages").delete().eq("chat_id", chatId).eq("sender_id", uid); if (error) { cache.setQueryData(key, before); setNotice("Your messages could not be cleared. The chat was kept."); return; } }
     const { error } = await supabase.from("chat_participants").delete().eq("chat_id", chatId).eq("user_id", uid);
     if (error) { cache.setQueryData(key, before); setNotice("The chat couldn't be deleted. Try again."); return; }
     cache.removeQueries({ queryKey: chatKey(chatId) });

@@ -9,10 +9,10 @@ import { uploadWithProgress } from "@/lib/upload";
 import { useVyzunSession } from "@/hooks/use-vyzun-session";
 import { useDebounced } from "@/hooks/use-debounced";
 import { BEATS, audioBufferToWav, renderBeat, waveformPeaks } from "@/lib/studio/beats";
-import { captureCover, type MusicChoice, type Overlay, type Segment } from "@/lib/studio/export";
+import { type MusicChoice, type Overlay, type Segment } from "@/lib/studio/export";
 import { formatTrackLabel, searchItunesSongs, type SongResult } from "@/lib/studio/music-search";
-import { isHttpMediaUrl, prependReelToFeedCache, REEL_MEDIA_BUCKET, resolvePermanentMediaUrl, type FeedReelItem } from "@/lib/reel-feed";
-import { sanitizeText, validateUploadPath, validateVideoFile } from "@/lib/sanitize";
+import { isHttpMediaUrl, prependReelToFeedCache, REEL_MEDIA_BUCKET, POST_MEDIA_BUCKET, resolvePermanentMediaUrl, type FeedReelItem } from "@/lib/reel-feed";
+import { sanitizeText, validateUploadPath, validateVideoFile, validateImageFile } from "@/lib/sanitize";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { reviewMyReel } from "@/lib/reel-review.functions";
@@ -171,9 +171,9 @@ function CameraStep({ segments, setSegments, maxDuration, setMaxDuration, filter
     let left = remaining;
     const added: Segment[] = [];
     for (const file of Array.from(files)) {
-      const problem = validateMediaFile(file);
+      const problem = validateVideoFile(file);
       if (problem) { setNotice(problem); continue; }
-      if (left <= 0.2) { setNotice(`Your ${maxDuration}s timer is full.`); break; }
+
       const url = URL.createObjectURL(file);
       if (file.type.startsWith("image/")) {
         const d = Math.min(IMAGE_SEGMENT_SECONDS, left); added.push({ id: uid(), kind: "image", url, file, duration: d }); left -= d;
@@ -187,7 +187,7 @@ function CameraStep({ segments, setSegments, maxDuration, setMaxDuration, filter
           v.src = url;
         });
         if (!d) { URL.revokeObjectURL(url); setNotice("That video couldn’t be read."); continue; }
-        const use = Math.min(d, left); added.push({ id: uid(), kind: "video", url, file, duration: Math.round(use * 10) / 10 }); left -= use;
+        added.push({ id: uid(), kind: "video", url, file, duration: Math.round(d * 10) / 10 });
       }
     }
     if (added.length) setSegments(prev => [...prev, ...added]);
@@ -223,7 +223,7 @@ function CameraStep({ segments, setSegments, maxDuration, setMaxDuration, filter
         <div className="grid grid-cols-3 items-center">
           <div className="flex items-center gap-3">
             <button onClick={() => fileInput.current?.click()} aria-label="Import from gallery" className="studio-icon studio-icon-lg"><ImageIcon /></button>
-            <input ref={fileInput} type="file" accept="video/*,image/*" multiple hidden onChange={e => void importFiles(e.target.files)} />
+            <input ref={fileInput} type="file" accept="video/mp4,video/webm,video/quicktime" multiple hidden onChange={e => void importFiles(e.target.files)} />
             {segments.length > 0 && !recording && <button onClick={undo} aria-label="Undo last clip" className="studio-icon"><Undo2 /></button>}
           </div>
           <div className="flex justify-center">
@@ -609,30 +609,20 @@ function PublishStep({ segments, filter, overlays, music, setMusic, total, userI
   const [tags, setTags] = useState<string[]>([]);
   const [tagDraft, setTagDraft] = useState("");
   const [tagError, setTagError] = useState<string | null>(null);
-  const [coverAt, setCoverAt] = useState(0);
-  const [cover, setCover] = useState<{ blob: Blob; url: string } | null>(null);
+  const [cover, setCover] = useState<{ blob: File; url: string } | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [status, setStatus] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [published, setPublished] = useState(false);
   const [pendingReelId, setPendingReelId] = useState<string | null>(null);
-  const pendingReelRef = useRef<FeedReelItem | null>(null);
+  const pendingReels = useRef(new Map<string, FeedReelItem>());
+  const [publishing, setPublishing] = useState(false);
+  const coverInput = useRef<HTMLInputElement>(null);
   const review = useServerFn(reviewMyReel);
   const queryClient = useQueryClient();
   const abort = useRef<AbortController | null>(null);
   const first = segments[0];
   const captionError = validateCaption(caption);
 
-  useEffect(() => {
-    if (!first) return;
-    let alive = true;
-    const t = setTimeout(() => {
-      void captureCover(first, coverAt, filter, overlays).then(blob => {
-        if (!alive) return;
-        setCover(prev => { if (prev) URL.revokeObjectURL(prev.url); return { blob, url: URL.createObjectURL(blob) }; });
-      }).catch(() => undefined);
-    }, 200);
-    return () => { alive = false; clearTimeout(t); };
-  }, [first, coverAt, filter, overlays]);
   useEffect(() => () => abort.current?.abort(), []);
   useEffect(() => () => { setCover(prev => { if (prev) URL.revokeObjectURL(prev.url); return null; }); }, []);
 
@@ -669,17 +659,25 @@ function PublishStep({ segments, filter, overlays, music, setMusic, total, userI
   async function publish() {
     if (!userId) { setStatus({ tone: "error", text: "Sign in to publish. You can still save the Reel to your device." }); return; }
     if (captionError) { setStatus({ tone: "error", text: captionError }); return; }
+    if (publishing) return;
+    const videoSegments = segments.filter(segment => segment.kind === "video" && segment.file);
     const rawVideo = resolveRawVideo();
     if (!rawVideo) { setStatus({ tone: "error", text: "Record or import a video clip (MP4, WebM, or MOV) to publish." }); return; }
     const fileProblem = validateVideoFile({ type: rawVideo.type || "video/webm", size: rawVideo.size });
     if (fileProblem) { setStatus({ tone: "error", text: fileProblem }); return; }
     const cleanCaption = sanitizeText(caption, MAX_CAPTION);
+    setPublishing(true);
     try {
+      for (const segment of videoSegments) {
+      const rawVideo = segment.file;
+      if (!rawVideo) continue;
+      const invalid = validateVideoFile(rawVideo);
+      if (invalid) throw new Error(invalid);
       setStatus(null);
       const id = crypto.randomUUID();
       const ext = rawVideo.type.includes("quicktime") ? "mov" : rawVideo.type.includes("mp4") ? "mp4" : "webm";
       const videoPath = `${userId}/${id}.${ext}`;
-      const coverPath = cover ? `${userId}/${id}.jpg` : null;
+      const coverPath = cover ? `${userId}/${id}.${cover.blob.type.split("/")[1] ?? "jpg"}` : null;
       if (!validateUploadPath(userId, videoPath) || (coverPath && !validateUploadPath(userId, coverPath))) {
         setStatus({ tone: "error", text: "Invalid upload path." });
         return;
@@ -689,17 +687,18 @@ function PublishStep({ segments, filter, overlays, music, setMusic, total, userI
       abort.current = new AbortController();
       try {
         await uploadWithProgress(REEL_MEDIA_BUCKET, videoPath, rawVideo, f => setProgress(f * 0.95), abort.current.signal);
-        if (cover && coverPath) { const c = await supabase.storage.from(REEL_MEDIA_BUCKET).upload(coverPath, cover.blob, { contentType: "image/jpeg" }); if (c.error) throw c.error; }
+        if (cover && coverPath) await uploadWithProgress(POST_MEDIA_BUCKET, coverPath, cover.blob, () => undefined, abort.current.signal);
         setProgress(1);
       } finally { setProgress(null); }
       const videoUrl = await resolvePermanentMediaUrl(REEL_MEDIA_BUCKET, videoPath);
-      const thumbnailUrl = coverPath ? await resolvePermanentMediaUrl(REEL_MEDIA_BUCKET, coverPath) : null;
+      const thumbnailUrl = coverPath ? await resolvePermanentMediaUrl(POST_MEDIA_BUCKET, coverPath) : null;
       if (!isHttpMediaUrl(videoUrl)) {
-        await supabase.storage.from(REEL_MEDIA_BUCKET).remove([videoPath, ...(coverPath ? [coverPath] : [])]);
+        await supabase.storage.from(REEL_MEDIA_BUCKET).remove([videoPath]);
+        if (coverPath) await supabase.storage.from(POST_MEDIA_BUCKET).remove([coverPath]);
         throw new Error("video_url_resolution_failed");
       }
       const hashtags = extractHashtags(cleanCaption);
-      const durationSeconds = Math.round(total * 100) / 100;
+      const durationSeconds = Math.round(segment.duration * 100) / 100;
       const { error } = await supabase.from("reels").insert({
         id, creator_id: userId, caption: cleanCaption, hashtags, visibility: privacy, tagged_usernames: tags,
         audio_label: music?.name ?? null,
@@ -707,11 +706,14 @@ function PublishStep({ segments, filter, overlays, music, setMusic, total, userI
         artist_name: music?.artistName ?? null,
         cover_art: music?.coverArt ?? null,
         audio_preview_url: music?.audioPreviewUrl ?? null,
-        duration_seconds: durationSeconds, video_path: videoPath, cover_path: coverPath,
+        duration_seconds: durationSeconds, video_path: videoPath, cover_path: coverPath, media_bucket: REEL_MEDIA_BUCKET, cover_bucket: POST_MEDIA_BUCKET,
         video_url: videoUrl, thumbnail_url: thumbnailUrl, is_published: true,
       });
-      if (error) { await supabase.storage.from(REEL_MEDIA_BUCKET).remove([videoPath, ...(coverPath ? [coverPath] : [])]); throw error; }
-      pendingReelRef.current = {
+      if (error) { await supabase.storage.from(REEL_MEDIA_BUCKET).remove([videoPath]);
+        if (coverPath) await supabase.storage.from(POST_MEDIA_BUCKET).remove([coverPath]); throw error; }
+      pendingReels.current.set(id, {
+        created_at: new Date().toISOString(),
+        media_bucket: REEL_MEDIA_BUCKET, cover_bucket: POST_MEDIA_BUCKET,
         id,
         creator_id: userId,
         caption: cleanCaption,
@@ -729,12 +731,13 @@ function PublishStep({ segments, filter, overlays, music, setMusic, total, userI
         category: "for-you",
         duration_seconds: durationSeconds,
         creator,
-      };
+      });
       setPublished(true);
       await runReview(id);
+      }
     } catch (e) {
-      if (!(e instanceof DOMException && e.name === "AbortError")) setStatus({ tone: "error", text: "Publishing failed. Nothing was posted — please try again." });
-    }
+      if (!(e instanceof DOMException && e.name === "AbortError")) setStatus({ tone: "error", text: "This upload could not finish. Previously saved clips remain in your profile; retry the remaining clip." });
+    } finally { setPublishing(false); }
   }
 
   /** AI safety check: safe Reels go live instantly; failures keep the Reel pending and retryable. */
@@ -745,9 +748,10 @@ function PublishStep({ segments, filter, overlays, music, setMusic, total, userI
       const { state } = await review({ data: { id } });
       if (state === "approved") {
         setPendingReelId(null);
-        if (pendingReelRef.current) {
-          prependReelToFeedCache(queryClient, pendingReelRef.current);
-          onPublished?.(pendingReelRef.current);
+        const pendingReel = pendingReels.current.get(id);
+        if (pendingReel && privacy === "public") {
+          prependReelToFeedCache(queryClient, pendingReel);
+          onPublished?.(pendingReel);
         } else {
           void queryClient.invalidateQueries({ queryKey: ["reel-feed"] });
         }
@@ -763,7 +767,7 @@ function PublishStep({ segments, filter, overlays, music, setMusic, total, userI
     }
   }
 
-  const busy = progress !== null;
+  const busy = publishing || progress !== null;
   return (
     <>
       <header className="studio-top flex items-center justify-between px-4 pb-2">
@@ -777,7 +781,8 @@ function PublishStep({ segments, filter, overlays, music, setMusic, total, userI
           <div className="min-w-0 flex-1 space-y-2">
             <p className="text-xs font-semibold">Cover</p>
             {cover ? <img src={cover.url} alt="Selected cover frame" className="studio-frame aspect-[9/16] w-20 rounded-xl object-cover" /> : <span className="studio-frame block aspect-[9/16] w-20 rounded-xl" />}
-            {first?.kind === "video" && <Slider aria-label="Choose cover frame" min={0} max={Math.max(0.1, first.duration - 0.1)} step={0.1} value={[coverAt]} onValueChange={([v]) => setCoverAt(v ?? 0)} />}
+            <Button variant="studio" size="sm" disabled={busy} onClick={() => coverInput.current?.click()}><ImageIcon />Choose cover</Button>
+            <input ref={coverInput} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={event => { const file = event.target.files?.[0]; if (!file) return; const invalid = validateImageFile(file); if (invalid) { setStatus({ tone: "error", text: invalid }); return; } setCover(prev => { if (prev) URL.revokeObjectURL(prev.url); return { blob: file, url: URL.createObjectURL(file) }; }); }} />
             <p className="text-[10px] text-[var(--studio-muted)]">{total.toFixed(1)}s · {FILTERS[filter].label}{music ? ` · ${music.name}` : ""}</p>
           </div>
         </div>
@@ -830,7 +835,7 @@ function PublishStep({ segments, filter, overlays, music, setMusic, total, userI
 
       </div>
       <footer className="studio-bottom shrink-0 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        {published ? <div className="space-y-2">{pendingReelId && status?.tone === "error" && <Button variant="outline" onClick={() => void runReview(pendingReelId)} className="h-11 w-full rounded-full">Check again</Button>}<Button variant="studioPrimary" onClick={onDone} className="h-12 w-full rounded-full text-base">Done</Button></div> : (
+        {published ? <div className="space-y-2">{pendingReelId && status?.tone === "error" && <Button variant="outline" onClick={() => void runReview(pendingReelId)} className="h-11 w-full rounded-full">Check again</Button>}<Button variant="studioPrimary" onClick={onDone} disabled={busy} className="h-12 w-full rounded-full text-base">Done</Button></div> : (
           <div className="grid grid-cols-[auto_1fr] gap-2">
             <Button variant="studio" onClick={() => void saveToDevice()} disabled={busy} className="h-12 rounded-full px-4" aria-label="Save to device"><Download /></Button>
             <Button variant="studioPrimary" onClick={() => void publish()} disabled={busy || !!captionError} className="h-12 rounded-full text-base">{userId ? "Share Reel" : "Sign in to publish"}</Button>

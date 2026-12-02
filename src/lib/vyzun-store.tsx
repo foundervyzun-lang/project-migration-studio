@@ -45,6 +45,7 @@ export type VibePost = {
   anonymous: boolean;
   body: string;
   image?: string | null;
+  video?: string | null;
   createdAt: number;
   reactions: Record<ReactionKey, number>;
   mine?: ReactionKey | null;

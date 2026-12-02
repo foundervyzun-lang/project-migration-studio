@@ -6,7 +6,7 @@ import type { QueryClient } from "@tanstack/react-query";
  * TanStack Query silently revalidates fresh data in the background.
  */
 
-const LS_KEY = "vyzun.swr.v1";
+const LS_KEY = "vyzun.swr.v2";
 const IDB_NAME = "vyzun-local-cache";
 const IDB_STORE = "queries";
 const MAX_TTL_MS = 1000 * 60 * 30; // 30 minutes
@@ -14,18 +14,11 @@ const MAX_ENTRIES = 40;
 const MAX_LS_BYTES = 180_000;
 
 const PERSISTED_PREFIXES = new Set([
-  "reel-feed",
   "creator-reels",
   "reel-like-counts",
   "reel-comment-counts",
   "reel-engagement",
-  "my-profile",
   "public-profile",
-  "direct-chats",
-  "chat-messages",
-  "notifications",
-  "vibe-feed",
-  "secret-messages",
 ]);
 
 type CacheRecord = {
@@ -169,7 +162,7 @@ export function hydrateLocalCache(queryClient: QueryClient): void {
   if (typeof window === "undefined") return;
   const now = Date.now();
   const seed = (hash: string, rec: CacheRecord) => {
-    if (now - rec.updatedAt > MAX_TTL_MS) return;
+    if (!shouldPersist(rec.key) || now - rec.updatedAt > MAX_TTL_MS) return;
     memoryCache.set(hash, rec);
     if (queryClient.getQueryData(rec.key) === undefined) {
       // Set with an old updatedAt so Query renders instantly AND silently revalidates in background.

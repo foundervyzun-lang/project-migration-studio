@@ -194,11 +194,15 @@ function ReelsPage() {
     const server = engagement.data?.[id]?.fires ?? 0;
     return Math.max(0, server - (myFires.data?.has(id) ? 1 : 0) + (isFired(id) ? 1 : 0));
   }
+  const firePending = useRef(new Set<string>());
   async function toggleFire(id: string) {
     if (!session) { status("Sign in", "Sign in to react to a Reel."); return; }
+    if (firePending.current.has(id)) return;
+    firePending.current.add(id);
     const previous = isFired(id);
     setFired(v => ({ ...v, [id]: !previous }));
     const { error } = previous ? await supabase.from("reel_fires").delete().eq("reel_id", id).eq("user_id", session.user.id) : await supabase.from("reel_fires").upsert({ reel_id: id, user_id: session.user.id }, { onConflict: "reel_id,user_id" });
+    firePending.current.delete(id);
     if (error) { setFired(v => ({ ...v, [id]: previous })); status("Reaction not saved", "The connection failed. Your reaction was rolled back."); }
   }
   function recordShare(id: string, channel: string) {

@@ -103,6 +103,7 @@ function ReelVideo({
       poster={poster ?? undefined}
       muted={muted}
       loop
+      autoPlay={shouldPlay}
       playsInline
       preload={preload}
       disablePictureInPicture
@@ -141,7 +142,7 @@ export const ReelSlide = memo(function ReelSlide({ reel, liked, likeCount, comme
   const onBattle = () => onAction("battle", reel);
   const onVibeWith = () => {
     if (!session) { onAction("vibe", reel); return; }
-    connection.toggle.mutate(!connection.vibing);
+    if (!connection.toggle.isPending) connection.toggle.mutate(!connection.vibing);
   };
   const onProducts = () => onAction("products", reel);
   const section = useRef<HTMLElement>(null);
@@ -333,6 +334,7 @@ export const ReelSlide = memo(function ReelSlide({ reel, liked, likeCount, comme
           {!isOwn && (
             <Button
               onClick={onVibeWith}
+              disabled={connection.toggle.isPending}
               aria-pressed={connection.vibing}
               className="rv-vibe h-8 shrink-0 rounded-full px-3 text-xs font-bold"
             >

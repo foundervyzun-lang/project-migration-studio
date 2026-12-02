@@ -351,6 +351,13 @@ export type Database = {
             referencedRelation: "reels"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "campaign_applications_submission_reel_id_fkey"
+            columns: ["submission_reel_id"]
+            isOneToOne: false
+            referencedRelation: "vibing_reels"
+            referencedColumns: ["id"]
+          },
         ]
       }
       campus_pins: {
@@ -429,6 +436,13 @@ export type Database = {
             columns: ["reel_id"]
             isOneToOne: false
             referencedRelation: "reels"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "challenge_submissions_reel_id_fkey"
+            columns: ["reel_id"]
+            isOneToOne: false
+            referencedRelation: "vibing_reels"
             referencedColumns: ["id"]
           },
         ]
@@ -1180,6 +1194,13 @@ export type Database = {
             referencedRelation: "reels"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "reel_comments_reel_id_fkey"
+            columns: ["reel_id"]
+            isOneToOne: false
+            referencedRelation: "vibing_reels"
+            referencedColumns: ["id"]
+          },
         ]
       }
       reel_fires: {
@@ -1205,6 +1226,13 @@ export type Database = {
             columns: ["reel_id"]
             isOneToOne: false
             referencedRelation: "reels"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reel_fires_reel_id_fkey"
+            columns: ["reel_id"]
+            isOneToOne: false
+            referencedRelation: "vibing_reels"
             referencedColumns: ["id"]
           },
         ]
@@ -1240,6 +1268,13 @@ export type Database = {
             referencedRelation: "reels"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "reel_reactions_reel_id_fkey"
+            columns: ["reel_id"]
+            isOneToOne: false
+            referencedRelation: "vibing_reels"
+            referencedColumns: ["id"]
+          },
         ]
       }
       reel_shares: {
@@ -1273,6 +1308,13 @@ export type Database = {
             referencedRelation: "reels"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "reel_shares_reel_id_fkey"
+            columns: ["reel_id"]
+            isOneToOne: false
+            referencedRelation: "vibing_reels"
+            referencedColumns: ["id"]
+          },
         ]
       }
       reels: {
@@ -1283,6 +1325,7 @@ export type Database = {
           caption: string
           category: string
           cover_art: string | null
+          cover_bucket: string
           cover_path: string | null
           created_at: string
           creator_id: string
@@ -1291,6 +1334,7 @@ export type Database = {
           id: string
           is_published: boolean
           is_sponsored: boolean
+          media_bucket: string
           moderation_state: string
           song_title: string | null
           tagged_usernames: string[]
@@ -1310,6 +1354,7 @@ export type Database = {
           caption?: string
           category?: string
           cover_art?: string | null
+          cover_bucket?: string
           cover_path?: string | null
           created_at?: string
           creator_id: string
@@ -1318,6 +1363,7 @@ export type Database = {
           id?: string
           is_published?: boolean
           is_sponsored?: boolean
+          media_bucket?: string
           moderation_state?: string
           song_title?: string | null
           tagged_usernames?: string[]
@@ -1336,6 +1382,7 @@ export type Database = {
           caption?: string
           category?: string
           cover_art?: string | null
+          cover_bucket?: string
           cover_path?: string | null
           created_at?: string
           creator_id?: string
@@ -1344,6 +1391,7 @@ export type Database = {
           id?: string
           is_published?: boolean
           is_sponsored?: boolean
+          media_bucket?: string
           moderation_state?: string
           song_title?: string | null
           tagged_usernames?: string[]
@@ -1562,6 +1610,13 @@ export type Database = {
             columns: ["reel_id"]
             isOneToOne: false
             referencedRelation: "reels"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sponsored_content_reel_id_fkey"
+            columns: ["reel_id"]
+            isOneToOne: false
+            referencedRelation: "vibing_reels"
             referencedColumns: ["id"]
           },
         ]
@@ -1828,7 +1883,10 @@ export type Database = {
           id: string
           image_url: string | null
           is_anonymous: boolean
+          media_bucket: string | null
+          media_path: string | null
           moderation_state: string
+          video_url: string | null
         }
         ComputedFields: never
         Insert: {
@@ -1838,7 +1896,10 @@ export type Database = {
           id?: string
           image_url?: string | null
           is_anonymous?: boolean
+          media_bucket?: string | null
+          media_path?: string | null
           moderation_state?: string
+          video_url?: string | null
         }
         Update: {
           author_id?: string
@@ -1847,16 +1908,51 @@ export type Database = {
           id?: string
           image_url?: string | null
           is_anonymous?: boolean
+          media_bucket?: string | null
+          media_path?: string | null
           moderation_state?: string
+          video_url?: string | null
         }
         Relationships: []
       }
     }
     Views: {
-      [_ in never]: never
+      vibing_reels: {
+        Row: {
+          artist_name: string | null
+          audio_label: string | null
+          audio_preview_url: string | null
+          caption: string | null
+          category: string | null
+          cover_art: string | null
+          cover_bucket: string | null
+          cover_path: string | null
+          created_at: string | null
+          creator_id: string | null
+          duration_seconds: number | null
+          hashtags: string[] | null
+          id: string | null
+          is_published: boolean | null
+          is_sponsored: boolean | null
+          media_bucket: string | null
+          moderation_state: string | null
+          song_title: string | null
+          tagged_usernames: string[] | null
+          thumbnail_url: string | null
+          updated_at: string | null
+          video_path: string | null
+          video_url: string | null
+          views_count: number | null
+          visibility: string | null
+          watch_seconds: number | null
+        }
+        ComputedFields: never
+        Relationships: []
+      }
     }
     Functions: {
       block_secret_sender: { Args: { _message_id: string }; Returns: undefined }
+      can_read_secret_reply: { Args: { _message_id: string }; Returns: boolean }
       contains_blocked_words: { Args: { _text: string }; Returns: boolean }
       has_role: {
         Args: {
@@ -1904,6 +2000,7 @@ export type Database = {
           username: string
         }[]
       }
+      visible_reel_ids: { Args: { _ids: string[] }; Returns: string[] }
     }
     Enums: {
       app_role: "admin" | "moderator" | "user"

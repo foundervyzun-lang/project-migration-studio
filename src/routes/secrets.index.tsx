@@ -1,5 +1,3 @@
-import { MediaFramer } from "@/components/vyzun/MediaFramer";
-import { framedRect, type MediaFraming } from "@/lib/media/framing";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ImagePlus, MessageCircle, X } from "lucide-react";
@@ -13,14 +11,18 @@ import { SuspenseReveals } from "@/components/vyzun/SuspenseReveals";
 import { MessageSafetyMenu } from "@/components/vyzun/MessageSafetyMenu";
 import { useVyzunSession } from "@/hooks/use-vyzun-session";
 import { supabase } from "@/integrations/supabase/client";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { moderateMessage } from "@/lib/message-safety.functions";
 import { BLOCKED_WORDS_MESSAGE, containsBlockedWords, safetyErrorMessage } from "@/lib/safety";
-import { sanitizeText, validateImageFile, validateUploadPath } from "@/lib/sanitize";
-import { isHttpMediaUrl, REEL_MEDIA_BUCKET, resolvePermanentMediaUrl } from "@/lib/reel-feed";
+import { sanitizeText, validateImageFile, validateVideoFile, validateUploadPath } from "@/lib/sanitize";
+import { isHttpMediaUrl, REEL_MEDIA_BUCKET, POST_MEDIA_BUCKET, resolvePermanentMediaUrl } from "@/lib/reel-feed";
 import { invalidateLocalCache } from "@/lib/local-cache";
 import { Button } from "@/components/ui/button";
+import { useVibeFeed, vibeFeedKey, type VibePage } from "@/lib/vibe-feed";
+import { shouldPrefetchFeed, videoWindow } from "@/lib/feed-pagination";
+import { uploadWithProgress } from "@/lib/upload";
+import { PostVideo } from "@/components/vyzun/PostVideo";
 
 export const Route = createFileRoute("/secrets/")({
   validateSearch: (search: Record<string, unknown>): { to?: string; tab?: "inbox" | "feed" | "map" } => ({
@@ -53,37 +55,11 @@ function SecretsPage() {
   const queryClient = useQueryClient();
   const moderation = useServerFn(moderateMessage);
   const [posting, setPosting] = useState(false);
-  const [framingImage, setFramingImage] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const vibeFeedQuery = useQuery({
-    queryKey: ["vibe-feed"],
-    staleTime: 30_000,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("vibe_feed")
-        .select("id,author_id,body,image_url,is_anonymous,created_at")
-        .neq("moderation_state", "removed")
-        .order("created_at", { ascending: false })
-        .limit(40);
-      if (error) throw error;
-      const rows = data ?? [];
-      const authorIds = [...new Set(rows.filter((r) => !r.is_anonymous).map((r) => r.author_id))];
-      const { data: profiles } = authorIds.length
-        ? await supabase.from("profiles").select("id,username").in("id", authorIds)
-        : { data: [] as { id: string; username: string }[] };
-      const byId = new Map((profiles ?? []).map((p) => [p.id, p.username]));
-      return rows.map((r) => ({
-        id: r.id,
-        author: r.is_anonymous ? "anon" : (byId.get(r.author_id) ?? "creator"),
-        anonymous: r.is_anonymous,
-        body: r.body,
-        image: r.image_url,
-        createdAt: new Date(r.created_at).getTime(),
-        reactions: { vibe: 0, curious: 0, savage: 0, lol: 0 },
-        mine: null as ReactionKey | null,
-      }));
-    },
-  });
+  const vibeFeedQuery = useVibeFeed(session?.user.id);
+  const [activePost, setActivePost] = useState(0);
+  const feedRoot = useRef<HTMLDivElement>(null);
+  const [uploadProgress, setUploadProgress] = useState(0);
   // Secrets auto-expire 24h after arrival (enforced by the database); refresh each minute so expired ones drop off.
   const inbox = useQuery({ queryKey: ["secret-inbox", session?.user.id], enabled: !!session, refetchInterval: 60_000, queryFn: async () => {
     const { data, error } = await supabase.from("secret_messages").select("id,body,hint,created_at").eq("recipient_id", session?.user.id ?? "").eq("is_hidden", false).gt("expires_at", new Date().toISOString()).order("created_at", { ascending: false }).limit(50);
@@ -108,52 +84,44 @@ function SecretsPage() {
   const [draft, setDraft] = useState("");
   const [anon, setAnon] = useState(true);
   const [paid, setPaid] = useState<PaidAction | null>(null);
-  const [image, setImage] = useState<{ blob: Blob; previewUrl: string } | null>(null);
+  const [image, setImage] = useState<{ blob: File; previewUrl: string } | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => () => {
-    if (framingImage?.startsWith("blob:")) URL.revokeObjectURL(framingImage);
-  }, [framingImage]);
-  useEffect(() => () => {
     if (image?.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
   }, [image]);
 
-  function react(id: string, key: ReactionKey) {
-    setCreating(false);
-    update((s) => ({
-      feed: s.feed.map((p) => {
-        if (p.id !== id) return p;
-        const reactions = { ...p.reactions };
-        if (p.mine) reactions[p.mine] = Math.max(0, reactions[p.mine] - 1);
-        if (p.mine === key) return { ...p, reactions, mine: null };
-        reactions[key] += 1;
-        return { ...p, reactions, mine: key };
-      }),
-    }));
+  const reacting = useRef(new Set<string>());
+  async function react(id: string, key: ReactionKey) {
+    if (!session) { setMediaError("Sign in to react to posts."); return; }
+    if (reacting.current.has(id)) return;
+    reacting.current.add(id);
+    const cacheKey = vibeFeedKey(session.user.id);
+    await queryClient.cancelQueries({ queryKey: cacheKey });
+    const before = queryClient.getQueryData<InfiniteData<VibePage>>(cacheKey);
+    const previous = before?.pages.flatMap(page => page.items).find(post => post.id === id)?.mine;
+    const next = previous === key ? null : key;
+    queryClient.setQueryData<InfiniteData<VibePage>>(cacheKey, data => data ? { ...data, pages: data.pages.map(page => ({ ...page, items: page.items.map(post => {
+      if (post.id !== id) return post;
+      const reactions = { ...post.reactions };
+      if (previous) reactions[previous] = Math.max(0, reactions[previous] - 1);
+      if (next) reactions[next] += 1;
+      return { ...post, mine: next, reactions };
+    }) })) } : data);
+    try {
+      const { error } = next ? await supabase.from("feed_reactions").upsert({ post_id: id, user_id: session.user.id, reaction: next }, { onConflict: "post_id,user_id" }) : await supabase.from("feed_reactions").delete().eq("post_id", id).eq("user_id", session.user.id);
+      if (error) throw error;
+    } catch { queryClient.setQueryData(cacheKey, before); setMediaError("Reaction could not be saved."); }
+    finally { reacting.current.delete(id); }
   }
 
   function pickImage(file: File | undefined) {
     setMediaError(null);
     if (!file) return;
-    const problem = validateImageFile(file);
-    if (problem) {
-      setMediaError(problem);
-      return;
-    }
-    setFramingImage(URL.createObjectURL(file));
-  }
-
-  async function applyPostFraming(f: MediaFraming) {
-    if (!framingImage) return;
-    const img = new Image(); img.src = framingImage; await img.decode();
-    const canvas = document.createElement("canvas"); canvas.width = 1080; canvas.height = 1080;
-    const ctx = canvas.getContext("2d"); if (!ctx) return;
-    const r = framedRect(img.naturalWidth, img.naturalHeight, 1080, 1080, f);
-    ctx.fillRect(0, 0, 1080, 1080); ctx.drawImage(img, r.x, r.y, r.width, r.height);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
-    if (!blob) { setMediaError("Could not prepare that photo."); return; }
-    setImage({ blob, previewUrl: URL.createObjectURL(blob) });
+    const problem = file.type.startsWith("video/") ? validateVideoFile(file) : validateImageFile(file);
+    if (problem) { setMediaError(problem); return; }
+    setImage({ blob: file, previewUrl: URL.createObjectURL(file) });
   }
 
   async function post() {
@@ -161,9 +129,14 @@ function SecretsPage() {
     if (!body && !image) return;
     if (!session) { setMediaError("Sign in to publish a confession."); return; }
     if (body && containsBlockedWords(body)) { setMediaError(BLOCKED_WORDS_MESSAGE); return; }
+    if (posting) return;
     setPosting(true);
+    setUploadProgress(0);
+    let uploadedPath: string | null = null;
+    let uploadedBucket = POST_MEDIA_BUCKET;
     let postId = "";
     let uploadedImageUrl: string | null = null;
+    let uploadedVideoUrl: string | null = null;
     try {
       if (body) {
         const safe = await moderation({ data: { body } });
@@ -171,46 +144,42 @@ function SecretsPage() {
       }
       const id = crypto.randomUUID();
       if (image) {
-        const path = `${session.user.id}/posts/${id}.jpg`;
-        if (!validateUploadPath(session.user.id, path)) {
-          setMediaError("Invalid photo upload path.");
-          return;
-        }
-        const upload = await supabase.storage.from(REEL_MEDIA_BUCKET).upload(path, image.blob, {
-          contentType: "image/jpeg",
-          cacheControl: "31536000",
-          upsert: false,
-        });
-        if (upload.error) { setMediaError("Photo upload failed. Please try again."); return; }
-        const resolved = await resolvePermanentMediaUrl(REEL_MEDIA_BUCKET, path);
-        if (!isHttpMediaUrl(resolved)) { setMediaError("Could not publish photo link. Please try again."); return; }
-        uploadedImageUrl = resolved;
+        const video = image.blob.type.startsWith("video/");
+        uploadedBucket = video ? REEL_MEDIA_BUCKET : POST_MEDIA_BUCKET;
+        const ext = image.blob.type.split("/")[1]?.split(";")[0]?.replace(/[^a-z0-9]/gi, "") || "bin";
+        const path = `${session.user.id}/${id}.${ext}`;
+        if (!validateUploadPath(session.user.id, path)) throw new Error("Invalid upload path.");
+        await uploadWithProgress(uploadedBucket, path, image.blob, setUploadProgress);
+        uploadedPath = path;
+        const resolved = await resolvePermanentMediaUrl(uploadedBucket, path);
+        if (!isHttpMediaUrl(resolved)) throw new Error("Could not prepare the media link.");
+        if (video) uploadedVideoUrl = resolved;
+        else uploadedImageUrl = resolved;
       }
       const { data: saved, error } = await supabase
         .from("vibe_feed")
-        .insert({ id, author_id: session.user.id, body, image_url: uploadedImageUrl, is_anonymous: anon, moderation_state: "clean" })
+        .insert({ id, author_id: session.user.id, body, image_url: uploadedImageUrl, video_url: uploadedVideoUrl, media_path: uploadedPath, media_bucket: uploadedPath ? uploadedBucket : null, is_anonymous: anon, moderation_state: "clean" })
         .select("id")
         .single();
       if (error || !saved) { setMediaError(safetyErrorMessage(error) ?? "Post could not be published."); return; }
       postId = saved.id;
     }
     catch { setMediaError("Could not publish right now. Please try again."); return; }
-    finally { setPosting(false); }
+    finally { if (!postId && uploadedPath) await supabase.storage.from(uploadedBucket).remove([uploadedPath]); setPosting(false); }
     const createdPost = {
       id: postId,
       author: anon ? "anon" : state.profile.username,
       anonymous: anon,
       body,
       image: uploadedImageUrl,
+      video: uploadedVideoUrl,
       createdAt: Date.now(),
       reactions: { vibe: 0, curious: 0, savage: 0, lol: 0 },
       mine: null as ReactionKey | null,
     };
-    update((s) => ({
-      feed: [createdPost, ...s.feed.filter((p) => p.id !== postId)],
-    }));
     invalidateLocalCache("vibe-feed");
-    queryClient.setQueryData<typeof createdPost[]>(["vibe-feed"], (prev) => [createdPost, ...(prev ?? []).filter((p) => p.id !== postId)]);
+    queryClient.setQueryData<InfiniteData<VibePage>>(vibeFeedKey(session.user.id), data => data ? { ...data, pages: data.pages.map((page, i) => i === 0 ? { ...page, items: [createdPost, ...page.items.filter(p => p.id !== postId)] } : page) } : { pages: [{ items: [createdPost], nextCursor: undefined }], pageParams: [null] });
+    void queryClient.invalidateQueries({ queryKey: vibeFeedKey(session.user.id), refetchType: "none" });
     setDraft("");
     setImage(null);
     setMediaError(null);
@@ -218,19 +187,23 @@ function SecretsPage() {
     if (fileRef.current) fileRef.current.value = "";
   }
 
-  const mergedFeed = (() => {
-    const byId = new Map<string, (typeof state.feed)[number]>();
-    for (const p of vibeFeedQuery.data ?? []) byId.set(p.id, p);
-    for (const p of state.feed) {
-      if (!byId.has(p.id)) byId.set(p.id, p);
-    }
-    return [...byId.values()].sort((a, b) => b.createdAt - a.createdAt);
-  })();
-
+  const mergedFeed = vibeFeedQuery.data?.pages.flatMap(page => page.items) ?? [];
+  useEffect(() => {
+    if (tab !== "feed") return;
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting || entry.intersectionRatio < 0.65) continue;
+        const index = Number((entry.target as HTMLElement).dataset['feedIndex']);
+        setActivePost(index);
+        if (shouldPrefetchFeed(index, mergedFeed.length) && vibeFeedQuery.hasNextPage && !vibeFeedQuery.isFetchingNextPage && !vibeFeedQuery.isFetchNextPageError) void vibeFeedQuery.fetchNextPage();
+      }
+    }, { threshold: 0.65 });
+    feedRoot.current?.querySelectorAll("[data-feed-index]").forEach(el => observer.observe(el));
+    return () => observer.disconnect();
+  }, [tab, mergedFeed.length, vibeFeedQuery.hasNextPage, vibeFeedQuery.isFetchingNextPage, vibeFeedQuery.isFetchNextPageError, vibeFeedQuery.fetchNextPage]);
 
   return (
       <div className="pb-28">
-      {framingImage && <MediaFramer url={framingImage} kind="image" aspect={1} onClose={() => setFramingImage(null)} onApply={f => { void applyPostFraming(f); }} />}
       <header className="sticky top-0 z-30 bg-background/75 px-5 py-4">
         <div className="flex items-center justify-between">
           <h1 className="font-display text-2xl font-bold tracking-tight">
@@ -306,7 +279,7 @@ function SecretsPage() {
 
               {image && (
                 <div className="relative mt-2 overflow-hidden rounded-xl border border-glass-border">
-                  <img src={image.previewUrl} alt="Attached photo preview" className="max-h-56 w-full object-cover" />
+                  {image.blob.type.startsWith("video/") ? <video src={image.previewUrl} controls playsInline preload="metadata" className="max-h-56 w-full object-contain" /> : <img src={image.previewUrl} alt="Attached photo preview" className="max-h-56 w-full object-contain" />}
                   <button
                     onClick={() => {
                       setImage(null);
@@ -324,7 +297,7 @@ function SecretsPage() {
               <input
                 ref={fileRef}
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime"
                 className="hidden"
                 onChange={(e) => pickImage(e.target.files?.[0])}
               />
@@ -341,8 +314,8 @@ function SecretsPage() {
                 </button>
                 <button
                   onClick={() => fileRef.current?.click()}
-                  aria-label="Attach photo"
-                  title="Attach photo"
+                  aria-label="Attach photo or video"
+                  title="Attach photo or video"
                   className="ml-auto grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-glass-border text-cyan tap active:tap-active"
                 >
                   <ImagePlus className="h-5 w-5" />
@@ -352,15 +325,17 @@ function SecretsPage() {
                   disabled={posting || (!draft.trim() && !image)}
                   className="shrink-0 rounded-full bg-gradient-brand px-6 py-3 text-sm font-semibold text-primary-foreground tap active:tap-active disabled:opacity-50"
                 >
-                  {posting ? "Checking…" : "Post"}
+                  {posting ? uploadProgress > 0 ? `Uploading ${Math.round(uploadProgress * 100)}%` : "Publishing…" : "Post"}
                 </button>
               </div>
             </div>
 
 
-            <div className="mt-4 space-y-3">
-              {mergedFeed.map((p) => (
-                <article key={p.id} className="glass-card p-4">
+            <div ref={feedRoot} className="mt-4 space-y-3">
+              {vibeFeedQuery.isLoading && <p role="status">Loading posts…</p>}
+              {vibeFeedQuery.isError && <Button onClick={() => void vibeFeedQuery.refetch()}>Retry loading posts</Button>}
+              {mergedFeed.map((p, index) => (
+                <article key={p.id} data-feed-index={index} className="vibe-feed-item glass-card p-4">
                   <div className="flex items-center justify-between"><p className="text-xs text-muted-foreground">
                     {p.anonymous ? "Anonymous" : `@${p.author}`}
                   </p>{p.anonymous && <MessageSafetyMenu id={p.id} kind="feed" onBlocked={() => update(s => ({ feed: s.feed.filter(x => x.id !== p.id) }))} />}</div>
@@ -373,12 +348,13 @@ function SecretsPage() {
                       className="mt-3 max-h-80 w-full rounded-xl border border-glass-border object-cover"
                     />
                   )}
+                  {p.video && (videoWindow(index, activePost) !== "poster" && !creating && !image ? <PostVideo src={p.video} active={index === activePost} /> : <div className="mt-3 aspect-video bg-muted" aria-label="Video post" />)}
                   {p.anonymous && <SuspenseReveals onPay={setPaid} />}
                   <div className="mt-3 flex flex-wrap gap-2">
                     {REACTIONS.map((r) => (
                       <button
                         key={r.key}
-                        onClick={() => react(p.id, r.key)}
+                        onClick={() => void react(p.id, r.key)}
                         aria-label={r.label}
                         className={cn(
                           "flex items-center gap-1 rounded-full border border-glass-border px-2.5 py-1 text-xs tap active:tap-active",
@@ -392,6 +368,8 @@ function SecretsPage() {
                   </div>
                 </article>
               ))}
+              {vibeFeedQuery.isFetchingNextPage && <p role="status">Loading more posts…</p>}
+              {vibeFeedQuery.isFetchNextPageError && <Button onClick={() => void vibeFeedQuery.fetchNextPage()}>Retry loading more posts</Button>}
             </div>
           </section>
         )}

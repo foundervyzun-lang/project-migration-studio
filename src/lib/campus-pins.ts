@@ -7,6 +7,10 @@ export type CampusPin = { id: string; user_id: string; emoji: string; note: stri
 export const PIN_EMOJIS = ["📍", "✨", "🔥", "💜", "👀", "🎧", "📚", "☕", "🏀", "🎉"] as const;
 export const campusPinsKey = ["campus-pins"] as const;
 
+export function liveCampusPins(pins: CampusPin[], now = Date.now()): CampusPin[] {
+  return pins.filter(pin => Date.parse(pin.expires_at) > now);
+}
+
 /** Clamp a tap position (percent of the map) into the allowed pin area. */
 export function clampPinPosition(value: number) {
   return Math.round(Math.min(96, Math.max(4, value)) * 100) / 100;
@@ -37,5 +41,11 @@ export function useCampusPins() {
       .subscribe();
     return () => { void supabase.removeChannel(channel); };
   }, [cache]);
+  useEffect(() => {
+    const times = (pins.data ?? []).map(pin => Date.parse(pin.expires_at)).filter(time => time > Date.now());
+    if (!times.length) return;
+    const timer = setTimeout(() => cache.setQueryData<CampusPin[]>(campusPinsKey, rows => liveCampusPins(rows ?? [])), Math.max(1, Math.min(...times) - Date.now() + 1));
+    return () => clearTimeout(timer);
+  }, [pins.data, cache]);
   return pins;
 }

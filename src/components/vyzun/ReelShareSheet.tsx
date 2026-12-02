@@ -5,6 +5,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { ChatAvatar } from "./ChatAvatar";
 import { supabase } from "@/integrations/supabase/client";
 import { startDirectChat } from "@/lib/social";
+import { Button } from "@/components/ui/button";
 
 type Friend = { id: string; username: string; avatar_url: string | null; display_name: string };
 
@@ -54,25 +55,25 @@ export function ReelShareSheet({ open, link, userId, canSave, saving, onClose, o
   }
 
   async function copy(then?: () => void) {
-    try { await navigator.clipboard.writeText(link); then ? then() : onStatus("Link copied", "Your Reel link is ready to paste."); }
-    catch { onStatus("Could not copy", "Copy the link from your browser bar instead."); }
+    try { await navigator.clipboard.writeText(link); then ? then() : onStatus("Link copied", "Your Reel link is ready to paste."); return true; }
+    catch { onStatus("Could not copy", "Copy the link from your browser bar instead."); return false; }
   }
 
   /** Instagram, TikTok and Snapchat don't accept web links directly: use the phone's share menu, or copy the link and open the app. */
   async function viaApp(name: string, appUrl: string) {
     if (navigator.share) {
-      try { await navigator.share({ title: "VYZUN Reel", url: link }); return; }
+      try { await navigator.share({ title: "VYZUN Reel", url: link }); onShared(name.toLowerCase()); return; }
       catch (e) { if (e instanceof DOMException && e.name === "AbortError") return; }
     }
-    await copy(() => { onStatus(`Link copied for ${name}`, `Paste it into ${name} — opening it now.`); window.open(appUrl, "_blank", "noopener"); });
+    if (await copy(() => { onStatus(`Link copied for ${name}`, `Paste it into ${name} — opening it now.`); window.open(appUrl, "_blank", "noopener"); })) onShared(name.toLowerCase());
   }
 
   const apps = [
     { label: "Instagram", icon: Instagram, run: () => void viaApp("Instagram", "https://www.instagram.com/direct/inbox/") },
     { label: "TikTok", icon: Music2, run: () => void viaApp("TikTok", "https://www.tiktok.com/messages") },
-    { label: "Snapchat", icon: Ghost, run: () => window.open(`https://www.snapchat.com/scan?attachmentUrl=${encodeURIComponent(link)}`, "_blank", "noopener") },
-    { label: "WhatsApp", icon: MessageCircle, run: () => window.open(`https://wa.me/?text=${encodeURIComponent(`Check out this VYZUN Reel 🎬 ${link}`)}`, "_blank", "noopener") },
-    { label: "Copy Link", icon: Copy, run: () => void copy() },
+    { label: "Snapchat", icon: Ghost, run: () => { window.open(`https://www.snapchat.com/scan?attachmentUrl=${encodeURIComponent(link)}`, "_blank", "noopener"); onShared("snapchat"); } },
+    { label: "WhatsApp", icon: MessageCircle, run: () => { window.open(`https://wa.me/?text=${encodeURIComponent(`Check out this VYZUN Reel 🎬 ${link}`)}`, "_blank", "noopener"); onShared("whatsapp"); } },
+    { label: "Copy Link", icon: Copy, run: async () => { if (await copy()) onShared("copy_link"); } },
   ];
 
   return (
@@ -96,9 +97,9 @@ export function ReelShareSheet({ open, link, userId, canSave, saving, onClose, o
         <div className="mt-3 border-t border-glass-border pt-4">
           <div className="-mx-6 overflow-x-auto px-6"><div className="flex gap-4">
             {apps.map(a => (
-              <button key={a.label} onClick={() => { a.run(); onShared(a.label.toLowerCase().replace(/\s+/g, "_")); }} className="flex w-16 shrink-0 flex-col items-center gap-1.5">
+              <Button variant="ghost" key={a.label} onClick={() => void a.run()} className="flex h-auto w-16 shrink-0 flex-col items-center gap-1.5">
                 <span className="vz-share-circle"><a.icon className="h-5 w-5" /></span><span className="text-[11px]">{a.label}</span>
-              </button>
+              </Button>
             ))}
             <button onClick={onSave} disabled={!canSave || saving} className="flex w-16 shrink-0 flex-col items-center gap-1.5 disabled:opacity-50">
               <span className="vz-share-circle">{saving ? <Camera className="h-5 w-5 animate-pulse" /> : <Download className="h-5 w-5" />}</span><span className="text-center text-[11px] leading-tight">{saving ? "Saving…" : "Save to Gallery"}</span>
