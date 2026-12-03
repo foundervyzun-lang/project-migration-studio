@@ -1954,6 +1954,14 @@ export type Database = {
       block_secret_sender: { Args: { _message_id: string }; Returns: undefined }
       can_read_secret_reply: { Args: { _message_id: string }; Returns: boolean }
       contains_blocked_words: { Args: { _text: string }; Returns: boolean }
+      feed_reaction_counts: {
+        Args: { _post_ids: string[] }
+        Returns: {
+          post_id: string
+          reaction: Database["public"]["Enums"]["reaction_key"]
+          total: number
+        }[]
+      }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]

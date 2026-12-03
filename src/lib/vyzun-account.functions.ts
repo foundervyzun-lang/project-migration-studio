@@ -168,14 +168,18 @@ export const deleteMyAccount = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const userId = context.userId;
 
-    const bucket = supabaseAdmin.storage.from("reel-media");
-    for (let page = 0; page < 50; page++) {
-      const { data: files, error } = await bucket.list(userId, { limit: 100 });
-      if (error || !files?.length) break;
-      const paths = files.filter((f) => f.name).map((f) => `${userId}/${f.name}`);
-      if (!paths.length) break;
-      const { error: removeError } = await bucket.remove(paths);
-      if (removeError) break;
+    for (const name of ["reel-media", "reels", "posts", "avatars"]) {
+      const bucket = supabaseAdmin.storage.from(name);
+      for (let page = 0; page < 50; page++) {
+        const { data: files, error } = await bucket.list(userId, { limit: 100 });
+        if (error) return { ok: false as const };
+        if (!files?.length) break;
+        const paths = files.filter((file) => file.name && file.id).map((file) => `${userId}/${file.name}`);
+        if (!paths.length) break;
+        const { error: removeError } = await bucket.remove(paths);
+        if (removeError) return { ok: false as const };
+        if (page === 49) return { ok: false as const };
+      }
     }
 
     const { error } = await supabaseAdmin.auth.admin.deleteUser(userId);

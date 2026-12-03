@@ -74,7 +74,7 @@ export function prefetchNextVideos(urls: (string | null | undefined)[]): void {
       headers: { Range: "bytes=0-524287" },
       mode: "cors",
       credentials: "omit",
-    }).catch(() => {
+    }).then(response => response.body?.cancel()).catch(() => {
       warmedVideoUrls.delete(url);
     });
   }

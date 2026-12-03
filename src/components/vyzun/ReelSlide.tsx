@@ -68,6 +68,7 @@ function ReelVideo({
   shouldPlay,
   onBuffering,
   onPlaying,
+  onError,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   src: string | null;
@@ -77,6 +78,7 @@ function ReelVideo({
   shouldPlay: boolean;
   onBuffering: (buffering: boolean) => void;
   onPlaying: () => void;
+  onError: () => void;
 }) {
   // Always (re)attach the source here: the cleanup strips it to free the decoder, and React
   // will not re-add an unchanged src prop when the same element is re-attached.
@@ -122,6 +124,7 @@ function ReelVideo({
         }
       }}
       onPlaying={() => { onBuffering(false); onPlaying(); }}
+      onError={() => { onBuffering(false); onError(); }}
       className="absolute inset-0 h-full w-full object-cover"
     />
   );
@@ -152,6 +155,8 @@ export const ReelSlide = memo(function ReelSlide({ reel, liked, likeCount, comme
   const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [paused, setPaused] = useState(false);
   const [buffering, setBuffering] = useState(false);
+  const [mediaError, setMediaError] = useState(false);
+  useEffect(() => setMediaError(false), [reel.video_url]);
   const [flash, setFlash] = useState<"play" | "pause" | null>(null);
   const [hearts, setHearts] = useState<{ id: number; x: number; y: number }[]>([]);
   const [expanded, setExpanded] = useState(false);
@@ -269,6 +274,7 @@ export const ReelSlide = memo(function ReelSlide({ reel, liked, likeCount, comme
             shouldPlay={shouldPlay}
             onBuffering={setBuffering}
             onPlaying={() => setPaused(false)}
+            onError={() => setMediaError(true)}
           />
         : reel.thumbnail_url ? <img src={reel.thumbnail_url} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" /> : null}
       {media !== "poster" && hasSongTrack && (
@@ -278,6 +284,7 @@ export const ReelSlide = memo(function ReelSlide({ reel, liked, likeCount, comme
       <div className="rv-scrim pointer-events-none absolute inset-x-0 bottom-0 h-3/5" />
 
       <div className="absolute inset-0" onPointerUp={onStageTap} onKeyDown={e => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); togglePlay(); } }} role="button" aria-label={paused ? "Play Reel" : "Pause Reel"} tabIndex={0} />
+      {mediaError && media === "play" && <div role="alert" className="absolute inset-0 z-10 m-auto flex h-fit max-w-sm flex-col items-center gap-3 bg-background/90 p-5 text-center"><p>This video cannot play in this browser. Try a compatible browser or an H.264 MP4 upload.</p><Button variant="outline" onClick={() => { setMediaError(false); video.current?.load(); }}>Retry video</Button></div>}
       {flash && <span key={flash + String(paused)} aria-hidden className={cn("rv-mini-play pointer-events-none absolute inset-0 m-auto", flash === "play" && "rv-mini-play-fade")}>{flash === "pause" ? <Pause /> : <Play />}</span>}
       {paused && !flash && <span aria-hidden className="rv-mini-play pointer-events-none absolute inset-0 m-auto"><Play /></span>}
       {hearts.map(h => <Heart key={h.id} aria-hidden className="rv-heart-burst pointer-events-none absolute h-28 w-28 fill-current" style={{ left: h.x - 56, top: h.y - 56 }} />)}
@@ -304,7 +311,7 @@ export const ReelSlide = memo(function ReelSlide({ reel, liked, likeCount, comme
         : <SafetyMenu userId={reel.creator_id} username={reel.creator?.username} reelId={reel.id} triggerClassName="rv-audio absolute right-3 top-[calc(max(10px,env(safe-area-inset-top))+102px)] z-10 h-9 w-9 rounded-full border-0" />}
 
       <svg width="0" height="0" className="absolute" aria-hidden><defs><linearGradient id="vz-brand-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" style={{ stopColor: "var(--vz-brand-cyan)" }} /><stop offset="50%" style={{ stopColor: "var(--vz-brand-purple)" }} /><stop offset="100%" style={{ stopColor: "var(--vz-brand-pink)" }} /></linearGradient></defs></svg>
-      <aside className="absolute bottom-24 right-2 z-10 flex flex-col items-center gap-2" aria-label="Reel actions">
+      <aside className="absolute bottom-24 right-2 z-20 flex flex-col items-center gap-2" aria-label="Reel actions">
         <div className="flex flex-col items-center gap-0.5">
           <button className={cn("rv-pill", bloom["like"] && "vz-pop")} aria-label="Like" aria-pressed={liked} key={`like-${bloom["like"] ?? 0}`} onClick={() => { pop("like"); onLike(); }}><Heart /></button>
           <span className="rv-pill-count">{likeCount}</span>

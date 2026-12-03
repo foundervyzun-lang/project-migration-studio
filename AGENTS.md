@@ -36,4 +36,5 @@ use the editor.
 - Reels and Vibe Feed use ten-row descending `(created_at,id)` keyset pages and prefetch at item seven; offset scans become slower and unstable during concurrent inserts.
 - Mount feed videos only for the active item and its two neighbors; release source/decoder on unmount to bound mobile media memory.
 - Do not persist private messages or infinite feed pages to browser-wide caches; sessions and media permissions must not leak across accounts.
-- Anonymous secrets expose column-limited reads, and chat membership inserts are creator-authorized; row ownership alone must not reveal sender identities or admit strangers.
+- Anonymous secrets expose column-limited reads, and private chat creation/membership writes use only the authorized direct-chat RPC; row ownership alone must not reveal sender identities or admit strangers.
+- Raw video imports must decode a frame before upload and must not transcode; report unsupported formats instead of leaving a black player.

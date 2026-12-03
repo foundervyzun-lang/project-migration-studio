@@ -6,6 +6,7 @@ import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { uploadWithProgress } from "@/lib/upload";
+import { readableVideoDuration } from "@/lib/video-compatibility";
 import { useVyzunSession } from "@/hooks/use-vyzun-session";
 import { useDebounced } from "@/hooks/use-debounced";
 import { BEATS, audioBufferToWav, renderBeat, waveformPeaks } from "@/lib/studio/beats";
@@ -178,14 +179,7 @@ function CameraStep({ segments, setSegments, maxDuration, setMaxDuration, filter
       if (file.type.startsWith("image/")) {
         const d = Math.min(IMAGE_SEGMENT_SECONDS, left); added.push({ id: uid(), kind: "image", url, file, duration: d }); left -= d;
       } else {
-        const d = await new Promise<number>(resolve => {
-          const v = document.createElement("video");
-          v.preload = "metadata";
-          const done = (val: number) => { v.pause(); v.removeAttribute("src"); v.load(); resolve(val); };
-          v.onloadedmetadata = () => done(Number.isFinite(v.duration) ? v.duration : 0);
-          v.onerror = () => done(0);
-          v.src = url;
-        });
+        const d = await readableVideoDuration(file).catch(error => { setNotice(error instanceof Error ? error.message : "That video could not be opened."); return 0; });
         if (!d) { URL.revokeObjectURL(url); setNotice("That video couldn’t be read."); continue; }
         added.push({ id: uid(), kind: "video", url, file, duration: Math.round(d * 10) / 10 });
       }

@@ -22,7 +22,7 @@ export function clampOffset(x: number, y: number, zoom: number, w: number, h: nu
 /** Native 60fps touch/pinch circular DP cropper: drag to pan, pinch/wheel/slider to zoom 1x–3x. */
 export function AvatarCropper({ file, onCancel, onSave }: { file: File; onCancel: () => void; onSave: (cropped: File) => void }) {
   const t = useT();
-  const [url] = useState(() => URL.createObjectURL(file));
+  const [url, setUrl] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
@@ -33,7 +33,11 @@ export function AvatarCropper({ file, onCancel, onSave }: { file: File; onCancel
   const stateRef = useRef({ zoom, offset, natural });
   stateRef.current = { zoom, offset, natural };
 
-  useEffect(() => () => URL.revokeObjectURL(url), [url]);
+  useEffect(() => {
+    const next = URL.createObjectURL(file);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [file]);
 
   const applyZoom = useCallback((nextZoom: number) => {
     const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextZoom));
@@ -134,7 +138,7 @@ export function AvatarCropper({ file, onCancel, onSave }: { file: File; onCancel
           className="relative flex cursor-grab touch-none select-none items-center justify-center overflow-hidden rounded-full border-2 border-cyan bg-muted active:cursor-grabbing"
         >
           <img
-            src={url}
+            src={url ?? undefined}
             alt="Crop preview"
             draggable={false}
             onLoad={e => {

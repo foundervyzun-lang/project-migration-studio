@@ -23,6 +23,7 @@ import { useVibeFeed, vibeFeedKey, type VibePage } from "@/lib/vibe-feed";
 import { shouldPrefetchFeed, videoWindow } from "@/lib/feed-pagination";
 import { uploadWithProgress } from "@/lib/upload";
 import { PostVideo } from "@/components/vyzun/PostVideo";
+import { readableVideoDuration } from "@/lib/video-compatibility";
 
 export const Route = createFileRoute("/secrets/")({
   validateSearch: (search: Record<string, unknown>): { to?: string; tab?: "inbox" | "feed" | "map" } => ({
@@ -116,11 +117,15 @@ function SecretsPage() {
     finally { reacting.current.delete(id); }
   }
 
-  function pickImage(file: File | undefined) {
+  async function pickImage(file: File | undefined) {
     setMediaError(null);
     if (!file) return;
     const problem = file.type.startsWith("video/") ? validateVideoFile(file) : validateImageFile(file);
     if (problem) { setMediaError(problem); return; }
+    if (file.type.startsWith("video/")) {
+      try { await readableVideoDuration(file); }
+      catch (error) { setMediaError(error instanceof Error ? error.message : "That video cannot play."); return; }
+    }
     setImage({ blob: file, previewUrl: URL.createObjectURL(file) });
   }
 

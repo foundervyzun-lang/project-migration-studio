@@ -50,6 +50,13 @@
       "when": 1796218970955,
       "tag": "0006_authoritative_scores_and_text_validation",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796261048881,
+      "tag": "0007_private_chat_admission_and_feed_totals",
+      "breakpoints": true
     }
   ]
 }
