@@ -38,3 +38,4 @@ use the editor.
 - Do not persist private messages or infinite feed pages to browser-wide caches; sessions and media permissions must not leak across accounts.
 - Anonymous secrets expose column-limited reads, and private chat creation/membership writes use only the authorized direct-chat RPC; row ownership alone must not reveal sender identities or admit strangers.
 - Raw video imports must decode a frame before upload and must not transcode; report unsupported formats instead of leaving a black player.
+- Files over 6 MiB use signed-token TUS uploads in 6 MiB chunks; smaller files use direct signed PUT, avoiding whole-file memory copies and app-server transfer.

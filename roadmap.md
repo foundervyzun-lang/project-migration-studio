@@ -1,8 +1,12 @@
 # VYZUN production repair
-- [ ] Ten-item cursor pages and item-seven prefetch for Reels and Vibe Feed.
-- [ ] Raw direct uploads, post photo/video rendering, enforced upload limits.
-- [ ] Three-slot playback, bounded feed work, no scrolling backdrop blur.
-- [ ] Verify share, song search, avatar, secrets, chat, campus and activity flows; repair concrete failures.
-- [ ] Harden private media and message access; run tests and signed-in browser checks.
+- [x] Ten-item cursor pages and item-seven prefetch for Reels and Vibe Feed; verified twelve photo posts across two pages.
+- [x] Raw direct uploads, post photo/video rendering, enforced upload limits; verified consecutive Reel publishing and desktop/mobile video posts.
+- [x] Three-slot playback, bounded feed work, no scrolling backdrop blur; verified playable H.264 Reels and explicit incompatible-video errors.
+- [x] Verify share/download, live song results, avatar crop/save, two-account secrets/chat, campus controls and Activity clearing; repair concrete failures.
+- [x] Harden private chat admission, anonymous sender columns, verified badges, generated scores and private engagement totals; all 94 regression tests passed.
 - [x] Reject unsupported raw video uploads with a clear compatibility error; do not add cloud conversion.
 - [ ] Million-concurrent-user capacity and 60fps guarantees: blocked on representative load tests and infrastructure capacity planning.
+- [x] Signed-token resumable uploads for files over 6 MiB; verified a seven-megabyte photo uploads through POST/PATCH chunks and renders in the feed.
+- [ ] Full scanner-result verification: interface checked, but a real portrait scan was not exercised.
+- [ ] Bank-grade certification and immediate withdrawal of previously issued media links: not established; short-lived signed links reduce exposure but do not revoke existing links immediately.
+- [ ] Consent-based Aura Battle matchmaking: not implemented; existing Battle control explains consent requirements instead of creating a match.

@@ -1,6 +1,8 @@
 import { supabase } from "@/integrations/supabase/client";
 import { validateImageFile, validateVideoFile } from "@/lib/sanitize";
 
+export const UPLOAD_CHUNK_BYTES = 6 * 1024 * 1024;
+
 /**
  * Direct-to-cloud streaming upload with real-time progress events.
  * Streams the raw File/Blob binary straight to Cloud Storage CDN via signed upload URL
@@ -16,6 +18,38 @@ export async function uploadWithProgress(bucket: string, path: string, blob: Blo
   const signed = await supabase.storage.from(bucket).createSignedUploadUrl(path);
   if (signed.error || !signed.data?.signedUrl) throw signed.error ?? new Error("upload_link_failed");
   const url = signed.data.signedUrl;
+  if (blob.size > UPLOAD_CHUNK_BYTES) {
+    const { Upload } = await import("tus-js-client");
+    const token = signed.data.token;
+    if (!token) throw new Error("upload_link_failed");
+    const base = import.meta.env['VITE_SUPABASE_URL'];
+    if (!base) throw new Error("upload_endpoint_unavailable");
+    const key = import.meta.env['VITE_SUPABASE_PUBLISHABLE_KEY'];
+    const { data: auth } = await supabase.auth.getSession();
+    const accessToken = auth.session?.access_token;
+    if (!accessToken) throw new Error("Sign in to upload media.");
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => signal?.removeEventListener("abort", abort);
+      const upload = new Upload(blob, {
+        endpoint: `${base.replace(/\/$/, "")}/storage/v1/upload/resumable`,
+        headers: { Authorization: `Bearer ${accessToken}`, "x-signature": token, "x-upsert": "false", ...(key ? { apikey: key } : {}) },
+        chunkSize: UPLOAD_CHUNK_BYTES,
+        retryDelays: [0, 1000, 3000, 5000],
+        uploadDataDuringCreation: true,
+        storeFingerprintForResuming: false,
+        metadata: { bucketName: bucket, objectName: path, contentType: blob.type, cacheControl: "3600" },
+        onProgress: (sent, total) => onProgress(total ? sent / total : 0),
+        onError: () => { cleanup(); reject(new Error("upload_failed")); },
+        onSuccess: () => { cleanup(); resolve(); },
+      });
+      const abort = () => { void upload.abort(true).catch(() => undefined); cleanup(); reject(new DOMException("Upload cancelled", "AbortError")); };
+      signal?.addEventListener("abort", abort, { once: true });
+      if (signal?.aborted) { abort(); return; }
+      upload.start();
+    });
+    onProgress(1);
+    return;
+  }
   await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url);
